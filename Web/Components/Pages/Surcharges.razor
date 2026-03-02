@@ -1,0 +1,287 @@
+@page "/surcharges"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@using Microsoft.AspNetCore.Identity
+@using ShiftManagement.Infrastructure.Data
+@inject ISurchargeReportService ReportService
+@inject IHttpContextAccessor HttpContextAccessor
+@inject UserManager<ApplicationUser> UserManager
+@inject IEmployeeRepository EmployeeRepository
+@inject NavigationManager Navigation
+
+<PageTitle>Mis recargos</PageTitle>
+
+<h1>Mis recargos del mes</h1>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-auto">
+                <label class="form-label">Mes</label>
+                <input type="month" class="form-control" style="min-width: 180px;"
+                       value="@selectedMonth" @onchange="OnMonthChanged" />
+            </div>
+            @if (report != null)
+            {
+                <div class="col-auto">
+                    @if (hasSignature)
+                    {
+                        <div class="form-check form-check-inline mb-0">
+                            <input class="form-check-input" type="checkbox" id="incluirFirma" @bind="includeSignatureInPdf" />
+                            <label class="form-check-label" for="incluirFirma">Incluir mi firma</label>
+                        </div>
+                    }
+                    <a href="@GetPdfDownloadUrl()" target="_blank" class="btn btn-primary ms-2" download>
+                        Exportar PDF
+                    </a>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@if (currentEmployeeId.HasValue)
+{
+    <div class="card mb-3">
+        <div class="card-body">
+            <h6 class="card-title">Mi firma (para documentos PDF)</h6>
+            <p class="text-muted small mb-2">Sube una imagen PNG de tu firma. Podrás elegir si incluirla o no al exportar el PDF.</p>
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                @if (signaturePreviewUrl != null)
+                {
+                    <div class="border rounded p-2 bg-light">
+                        <img src="@signaturePreviewUrl" alt="Firma" style="max-height: 50px; max-width: 150px;" />
+                    </div>
+                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="RemoveSignature">
+                        Eliminar firma
+                    </button>
+                }
+                <div>
+                    <label class="btn btn-outline-secondary btn-sm mb-0">
+                        <InputFile OnChange="OnSignatureFileSelected" accept="image/png" class="d-none" />
+                        Subir firma (PNG)
+                    </label>
+                </div>
+            </div>
+            @if (uploadMessage != null)
+            {
+                <p class="text-success small mt-2 mb-0">@uploadMessage</p>
+            }
+        </div>
+    </div>
+}
+
+@if (report != null)
+{
+    <div class="card surcharge-report-card">
+        <div class="card-body">
+            <div class="surcharge-report-header">
+                <div class="row mb-2">
+                    <div class="col">
+                        <strong>MO Credit Platform</strong> — REPORTE HORAS SUPLEMENTARIAS
+                    </div>
+                    <div class="col text-end">
+                        MO TECNOLOGIAS COLOMBIA SAS<br />
+                        <small>NIT: 901.038.343-4</small>
+                    </div>
+                </div>
+                <div class="row mb-1">
+                    <div class="col-4"><strong>NOMBRE:</strong> @report.EmployeeNombre</div>
+                    <div class="col-4"><strong>CC N°:</strong> @report.EmployeeDocumento</div>
+                    <div class="col-4"><strong>CARGO:</strong> @report.CargoNombre</div>
+                </div>
+                <div class="row mb-3">
+                    <div class="col-4"><strong>PROYECTO:</strong> @report.Proyecto</div>
+                    <div class="col-4"><strong>ÁREA:</strong> @report.Area</div>
+                    <div class="col-4"><strong>LÍDER:</strong> @report.Lider</div>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-bordered table-sm surcharge-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th>FECHA (dd/mm/aa)</th>
+                            <th class="text-center">LUN-SAB</th>
+                            <th class="text-center">DOM O FEST</th>
+                            <th>HORA INICIO</th>
+                            <th>HORA FIN</th>
+                            <th class="text-center">TOTAL HORAS</th>
+                            <th>JUSTIFICACIÓN</th>
+                            <th>OBSERVACIONES</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in report.Rows)
+                        {
+                            <tr>
+                                <td>@row.Fecha.ToString("dd/MM/yy")</td>
+                                <td class="text-center">@(row.EsLunVie || row.EsSabado ? "X" : "")</td>
+                                <td class="text-center">@(row.EsDomingoOFestivo ? "X" : "")</td>
+                                <td>@(row.HoraInicioRecargo?.ToString("HH:mm") ?? "-")</td>
+                                <td>@(row.HoraFinRecargo?.ToString("HH:mm") ?? "-")</td>
+                                <td class="text-center">@row.TotalHorasRecargo.ToString("0.#")</td>
+                                <td>@row.Justificacion</td>
+                                <td>@row.Observaciones</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="row mt-4 pt-3 border-top">
+                <div class="col-12">
+                    <strong>Totales con recargo:</strong>
+                    <ul class="list-unstyled mt-1 mb-0">
+                        <li>Horas nocturnas: @report.TotalHorasNocturnas.ToString("0.##")</li>
+                        <li>Horas dominicales: @report.TotalHorasDominicales.ToString("0.##")</li>
+                        <li>Horas dominicales nocturnas: @report.TotalHorasDominicalesNocturnas.ToString("0.##")</li>
+                    </ul>
+                </div>
+            </div>
+
+            <div class="row mt-4 px-5 justify-content-between">
+                <div class="col-auto text-center">
+                    <div class="border-bottom border-dark mx-auto" style="width: 180px; height: 30px;"></div>
+                    <small class="d-block mt-1">FIRMA TRABAJADOR</small>
+                </div>
+                <div class="col-auto text-center">
+                    <div class="border-bottom border-dark mx-auto" style="width: 180px; height: 30px;"></div>
+                    <small class="d-block mt-1">FIRMA: LÍDER</small>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else if (currentEmployeeId.HasValue)
+{
+    <div class="card">
+        <div class="card-body">
+            <p class="text-muted mb-0">
+                No hay turnos registrados para el mes seleccionado.
+            </p>
+        </div>
+    </div>
+}
+else
+{
+    <div class="alert alert-warning">
+        No se encontró un empleado asociado a tu cuenta. Contacta al administrador.
+    </div>
+}
+
+@code {
+    private Guid? currentEmployeeId;
+    private string selectedMonth = DateTime.Today.ToString("yyyy-MM");
+    private SurchargeReportDto? report;
+    private bool hasSignature;
+    private bool includeSignatureInPdf;
+    private string? signaturePreviewUrl;
+    private string? uploadMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        currentEmployeeId = await GetCurrentEmployeeId();
+        if (currentEmployeeId.HasValue)
+        {
+            await LoadReport();
+            hasSignature = await EmployeeRepository.HasSignatureAsync(currentEmployeeId.Value);
+            if (hasSignature)
+                await LoadSignaturePreview();
+        }
+    }
+
+    private async Task LoadSignaturePreview()
+    {
+        if (!currentEmployeeId.HasValue) return;
+        var sig = await EmployeeRepository.GetSignatureAsync(currentEmployeeId.Value);
+        if (sig != null && sig.Length > 0)
+        {
+            signaturePreviewUrl = $"data:image/png;base64,{Convert.ToBase64String(sig)}";
+        }
+        else
+        {
+            signaturePreviewUrl = null;
+        }
+    }
+
+    private async Task OnSignatureFileSelected(InputFileChangeEventArgs e)
+    {
+        if (!currentEmployeeId.HasValue) return;
+        var file = e.File;
+        if (file.ContentType != "image/png")
+        {
+            uploadMessage = "Solo se aceptan archivos PNG.";
+            return;
+        }
+        if (file.Size > 500 * 1024)
+        {
+            uploadMessage = "El archivo no debe superar 500 KB.";
+            return;
+        }
+        await using var stream = file.OpenReadStream(maxAllowedSize: 512 * 1024);
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms);
+        var bytes = ms.ToArray();
+        await EmployeeRepository.UpdateSignatureAsync(currentEmployeeId.Value, bytes);
+        hasSignature = true;
+        await LoadSignaturePreview();
+        uploadMessage = "Firma guardada correctamente.";
+        StateHasChanged();
+    }
+
+    private async Task RemoveSignature()
+    {
+        if (!currentEmployeeId.HasValue) return;
+        await EmployeeRepository.UpdateSignatureAsync(currentEmployeeId.Value, null);
+        hasSignature = false;
+        includeSignatureInPdf = false;
+        signaturePreviewUrl = null;
+        uploadMessage = "Firma eliminada.";
+        StateHasChanged();
+    }
+
+    private async Task OnMonthChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string value)
+        {
+            selectedMonth = value;
+            await LoadReport();
+        }
+    }
+
+    private async Task LoadReport()
+    {
+        if (!currentEmployeeId.HasValue) return;
+        var parts = selectedMonth.Split('-');
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var year) || !int.TryParse(parts[1], out var month))
+            return;
+        report = await ReportService.GetReportAsync(currentEmployeeId.Value, year, month);
+    }
+
+    private string GetPdfDownloadUrl()
+    {
+        if (!currentEmployeeId.HasValue) return "#";
+        var parts = selectedMonth.Split('-');
+        if (parts.Length != 2) return "#";
+        var baseUrl = Navigation.BaseUri.TrimEnd('/');
+        var url = $"{baseUrl}/api/Surcharge/report/pdf?employeeId={currentEmployeeId}&year={parts[0]}&month={parts[1]}";
+        if (includeSignatureInPdf && hasSignature)
+            url += "&includeSignature=true";
+        return url;
+    }
+
+    private async Task<Guid?> GetCurrentEmployeeId()
+    {
+        var user = HttpContextAccessor.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true) return null;
+        var appUser = await UserManager.GetUserAsync(user);
+        if (appUser?.EmployeeId != null) return appUser.EmployeeId;
+        var email = user.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
+        if (string.IsNullOrEmpty(email)) return null;
+        var employee = await EmployeeRepository.GetByEmailAsync(email, default);
+        return employee?.Id;
+    }
+}

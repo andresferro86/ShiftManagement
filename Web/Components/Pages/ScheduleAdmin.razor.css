@@ -1,0 +1,50 @@
+.schedule-grid {
+    font-size: 0.9rem;
+    min-width: 800px;
+}
+
+.schedule-especialista-header {
+    min-width: 180px;
+    position: sticky;
+    left: 0;
+    background: var(--bs-secondary-bg) !important;
+    z-index: 2;
+}
+
+.schedule-especialista {
+    min-width: 180px;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+}
+
+.schedule-row-ts3 .schedule-especialista {
+    background-color: #FFF0EB;
+}
+
+.schedule-row-ts2 .schedule-especialista {
+    background-color: #E3F2FC;
+}
+
+.schedule-row-ts1 .schedule-especialista {
+    background-color: #FDFCF4;
+}
+
+.schedule-row-intern .schedule-especialista {
+    background-color: #F0EDE8;
+}
+
+.schedule-day-header {
+    min-width: 90px;
+    padding: 0.4rem 0.25rem !important;
+}
+
+.schedule-cell {
+    min-width: 85px;
+    vertical-align: middle;
+}
+
+.schedule-select {
+    font-size: 0.8rem;
+    padding: 0.2rem 0.35rem;
+}

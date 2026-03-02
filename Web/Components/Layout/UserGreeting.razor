@@ -1,0 +1,30 @@
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using ShiftManagement.Infrastructure.Data
+
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<span class="text-white text-start user-greeting">Hola, @displayName</span>
+
+@code {
+    private string displayName = "...";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+        if (user?.Identity?.IsAuthenticated == true)
+        {
+            var appUser = await UserManager.GetUserAsync(user);
+            displayName = !string.IsNullOrWhiteSpace(appUser?.Nombre)
+                ? appUser.Nombre
+                : appUser?.Email ?? user.Identity?.Name ?? "Usuario";
+        }
+        else
+        {
+            displayName = "Usuario";
+        }
+    }
+}

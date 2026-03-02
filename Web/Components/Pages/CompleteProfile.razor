@@ -1,0 +1,103 @@
+@page "/complete-profile"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@using Microsoft.AspNetCore.Identity
+@using ShiftManagement.Infrastructure.Data
+@inject IEmployeeService EmployeeService
+@inject IHttpContextAccessor HttpContextAccessor
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Navigation
+
+<PageTitle>Completar perfil</PageTitle>
+
+<div class="card mx-auto" style="max-width: 500px;">
+    <div class="card-header">
+        <h5>Completar datos del perfil</h5>
+    </div>
+    <div class="card-body">
+        <p class="text-muted">Complete los siguientes datos para continuar. Solo el administrador puede cambiar su correo y cargo.</p>
+        <div class="mb-3">
+            <label class="form-label">Documento <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" @bind="formDocumento" placeholder="Cédula o documento" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Nombre completo <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" @bind="formNombre" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Área</label>
+            <input type="text" class="form-control" @bind="formArea" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label">Proyecto</label>
+            <input type="text" class="form-control" @bind="formProyecto" />
+        </div>
+        @if (!string.IsNullOrEmpty(errorMsg))
+        {
+            <div class="alert alert-danger">@errorMsg</div>
+        }
+        <button class="btn btn-primary" @onclick="Save">Guardar y continuar</button>
+    </div>
+</div>
+
+@code {
+    private Guid? currentEmployeeId;
+    private string formDocumento = "";
+    private string formNombre = "";
+    private string formArea = "";
+    private string formProyecto = "";
+    private string? errorMsg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = HttpContextAccessor.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true)
+        {
+            Navigation.NavigateTo("/Account/Login");
+            return;
+        }
+        var appUser = await UserManager.GetUserAsync(user);
+        if (appUser?.EmployeeId == null)
+        {
+            Navigation.NavigateTo("/");
+            return;
+        }
+        currentEmployeeId = appUser.EmployeeId;
+        var emp = await EmployeeService.GetByIdAsync(appUser.EmployeeId.Value);
+        if (emp == null || emp.ProfileCompleted)
+        {
+            Navigation.NavigateTo("/");
+            return;
+        }
+        formDocumento = emp.Documento ?? "";
+        formNombre = emp.NombreCompleto ?? "";
+        formArea = emp.Area ?? "";
+        formProyecto = emp.Proyecto ?? "";
+    }
+
+    private async Task Save()
+    {
+        errorMsg = null;
+        if (string.IsNullOrWhiteSpace(formDocumento)) { errorMsg = "El documento es requerido."; return; }
+        if (string.IsNullOrWhiteSpace(formNombre)) { errorMsg = "El nombre completo es requerido."; return; }
+        if (!currentEmployeeId.HasValue) return;
+        try
+        {
+            await EmployeeService.CompleteProfileAsync(currentEmployeeId.Value, new CompleteProfileDto(
+                formDocumento.Trim(), formNombre.Trim(), formArea.Trim(), formProyecto.Trim()));
+            var appUser = await UserManager.GetUserAsync(HttpContextAccessor.HttpContext!.User);
+            if (appUser != null)
+            {
+                appUser.Nombre = formNombre.Trim();
+                await UserManager.UpdateAsync(appUser);
+            }
+            Navigation.NavigateTo("/", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+    }
+}

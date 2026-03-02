@@ -1,0 +1,81 @@
+<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid d-flex flex-column align-items-start gap-1 mo-nav-header">
+        <a class="navbar-brand mb-0 d-flex align-items-center" href="">
+            <img src="/images/MO-Logo_Primary_Color.svg" alt="" class="mo-nav-logo" />
+        </a>
+        <AuthorizeView>
+            <Authorized>
+                <UserGreeting />
+            </Authorized>
+        </AuthorizeView>
+    </div>
+</div>
+
+<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+
+<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
+    <nav class="flex-column">
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Inicio
+            </NavLink>
+        </div>
+        <AuthorizeView>
+            <Authorized Context="authContext">
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="calendar">
+                        <span class="bi bi-calendar3" aria-hidden="true"></span> Mi calendario
+                    </NavLink>
+                </div>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="schedule-view">
+                        <span class="bi bi-calendar-week" aria-hidden="true"></span> Calendario general
+                    </NavLink>
+                </div>
+                <div class="nav-item px-3">
+                    <NavLink class="nav-link" href="surcharges">
+                        <span class="bi bi-cash-stack" aria-hidden="true"></span> Mis recargos
+                    </NavLink>
+                </div>
+                <AuthorizeView Roles="Admin" Context="adminContext">
+                    <div class="nav-item px-3">
+                        <NavLink class="nav-link" href="users">
+                            <span class="bi bi-people" aria-hidden="true"></span> Usuarios
+                        </NavLink>
+                    </div>
+                    <div class="nav-item px-3">
+                        <NavLink class="nav-link" href="employees">
+                            <span class="bi bi-person-badge" aria-hidden="true"></span> Empleados
+                        </NavLink>
+                    </div>
+                    <div class="nav-item px-3">
+                        <NavLink class="nav-link" href="schedule">
+                            <span class="bi bi-calendar-week" aria-hidden="true"></span> Turnos
+                        </NavLink>
+                    </div>
+                </AuthorizeView>
+                <div class="nav-item px-3">
+                    <a class="nav-link" href="/Account/ChangePassword">
+                        <span class="bi bi-key" aria-hidden="true"></span> Cambiar contraseña
+                    </a>
+                </div>
+                <div class="nav-item px-3">
+                    <a class="nav-link" href="/Account/Logout">
+                        <span class="bi bi-box-arrow-right" aria-hidden="true"></span> Cerrar sesión
+                    </a>
+                </div>
+            </Authorized>
+            <NotAuthorized>
+                <div class="nav-item px-3">
+                    <a class="nav-link" href="/Account/Login">
+                        <span class="bi bi-box-arrow-in-right" aria-hidden="true"></span> Iniciar sesión
+                    </a>
+                </div>
+            </NotAuthorized>
+        </AuthorizeView>
+    </nav>
+</div>
+
+<div class="sidebar-version">
+    <small>Versión 1.8</small>
+</div>

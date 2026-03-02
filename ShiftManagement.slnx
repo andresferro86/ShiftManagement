@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/Web/">
+    <Project Path="Web/ShiftManagement.Web.csproj" />
+  </Folder>
+  <Project Path="ShiftManagement.Application/ShiftManagement.Application.csproj" />
+  <Project Path="ShiftManagement.Domain/ShiftManagement.Domain.csproj" />
+  <Project Path="ShiftManagement.Infrastructure/ShiftManagement.Infrastructure.csproj" />
+</Solution>

@@ -1,0 +1,258 @@
+@page "/calendar"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@using Microsoft.AspNetCore.Identity
+@using ShiftManagement.Infrastructure.Data
+@inject IShiftService ShiftService
+@inject IEmployeeRepository EmployeeRepository
+@inject IHttpContextAccessor HttpContextAccessor
+@inject UserManager<ApplicationUser> UserManager
+
+<PageTitle>Mi calendario</PageTitle>
+
+<h1>Mi calendario de turnos</h1>
+
+<div class="mb-3">
+    <label>Mes</label>
+    <input type="month" value="@selectedMonth" @onchange="OnMonthChanged" class="form-control" style="max-width: 200px;" />
+</div>
+
+@if (pendingChangeRequests.Any())
+{
+    <div class="card mb-3">
+        <div class="card-header bg-info text-white">Solicitudes de cambio pendientes de confirmar</div>
+        <div class="card-body">
+            <p class="text-muted small">Estos compañeros quieren intercambiar su turno con el tuyo. Confirma o rechaza.</p>
+            @foreach (var req in pendingChangeRequests)
+            {
+                <div class="d-flex justify-content-between align-items-center border rounded p-2 mb-2">
+                    <div>
+                        <strong>@req.RequestedByNombre</strong> solicita intercambiar turno del @req.ShiftStart.ToString("dd/MM HH:mm") - @req.ShiftEnd.ToString("HH:mm")
+                        @if (!string.IsNullOrEmpty(req.Comment))
+                        {
+                            <br /><small class="text-muted">@req.Comment</small>
+                        }
+                    </div>
+                    <div>
+                        <button class="btn btn-success btn-sm me-1" @onclick="() => ApproveChangeRequest(req.ShiftId)">Aceptar</button>
+                        <button class="btn btn-outline-danger btn-sm" @onclick="() => RejectChangeRequest(req.ShiftId)">Rechazar</button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<div class="calendar-grid">
+    <div class="calendar-day-header">Dom</div>
+    <div class="calendar-day-header">Lun</div>
+    <div class="calendar-day-header">Mar</div>
+    <div class="calendar-day-header">Mié</div>
+    <div class="calendar-day-header">Jue</div>
+    <div class="calendar-day-header">Vie</div>
+    <div class="calendar-day-header">Sáb</div>
+    @{
+        var days = GetDaysInMonth();
+        var firstDayOfWeek = days.Any() ? (int)days.First().Date.DayOfWeek : 0;
+    }
+    @for (var i = 0; i < firstDayOfWeek; i++)
+    {
+        <div class="calendar-day calendar-day-empty"></div>
+    }
+    @foreach (var day in days)
+    {
+        <div class="calendar-day @(day.Shifts.Any() ? "has-shifts" : "")">
+            <div class="day-header">@day.Date.Day</div>
+            @foreach (var shift in day.Shifts)
+            {
+                <div class="shift-card" @onclick="() => SelectShift(shift)">
+                    <small>@shift.StartDateTime.ToString("HH:mm") - @shift.EndDateTime.ToString("HH:mm")</small>
+                    <span class="badge bg-@GetStatusColor(shift.Status)">@shift.Status</span>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@if (selectedShift != null)
+{
+    <div class="modal show d-block" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5>Detalle del turno</h5>
+                    <button type="button" class="btn-close" @onclick="() => selectedShift = null"></button>
+                </div>
+                <div class="modal-body">
+                    <p><strong>Inicio:</strong> @selectedShift.StartDateTime.ToString("dd/MM/yyyy HH:mm")</p>
+                    <p><strong>Fin:</strong> @selectedShift.EndDateTime.ToString("dd/MM/yyyy HH:mm")</p>
+                    <p><strong>Estado:</strong> @selectedShift.Status</p>
+                    @if (selectedShift.Status == ShiftStatus.PendingConfirmation)
+                    {
+                        <button class="btn btn-success" @onclick="ConfirmShift">Confirmar turno</button>
+                    }
+                    @if (selectedShift.Status == ShiftStatus.ChangeRequested)
+                    {
+                        <p class="text-info">Solicitud de cambio enviada. Esperando confirmación del compañero.</p>
+                    }
+                    @if (selectedShift.Status == ShiftStatus.PendingConfirmation || selectedShift.Status == ShiftStatus.Confirmed)
+                    {
+                        <div class="mt-3">
+                            <hr />
+                            <strong>Solicitar cambio de turno</strong>
+                            <p class="small text-muted">Seleccione un compañero con quien intercambiar. Solo puede cambiar con empleados del mismo grupo de cargos.</p>
+                            @if (showChangeRequestForm)
+                            {
+                                <select class="form-select mb-2" @bind="selectedColleagueIdStr">
+                                    <option value="">-- Seleccionar compañero --</option>
+                                    @foreach (var c in eligibleColleagues)
+                                    {
+                                        <option value="@c.EmployeeId">@c.NombreCompleto (@c.CargoNombre) - @c.ShiftTime</option>
+                                    }
+                                </select>
+                                <input @bind="changeComment" placeholder="Comentario (opcional)" class="form-control mb-2" />
+                                <button class="btn btn-warning" @onclick="RequestChange" disabled="@(string.IsNullOrEmpty(selectedColleagueIdStr))">Enviar solicitud</button>
+                                <button class="btn btn-outline-secondary ms-1" @onclick="() => showChangeRequestForm = false">Cancelar</button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-outline-warning" @onclick="OpenChangeRequestForm">Solicitar cambio</button>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string selectedMonth = DateTime.Today.ToString("yyyy-MM");
+    private List<ShiftDto> shifts = new();
+    private List<ShiftChangeRequestDto> pendingChangeRequests = new();
+    private ShiftDto? selectedShift;
+    private string changeComment = "";
+    private Guid? currentEmployeeId;
+    private bool showChangeRequestForm;
+    private List<EligibleColleagueDto> eligibleColleagues = new();
+    private string selectedColleagueIdStr = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        currentEmployeeId = await GetCurrentEmployeeId();
+        await LoadShifts();
+        await LoadPendingChangeRequests();
+    }
+
+    private async Task LoadShifts()
+    {
+        var (start, end) = GetMonthRange();
+        if (currentEmployeeId.HasValue)
+            shifts = (await ShiftService.GetByEmployeeAndDateRangeAsync(currentEmployeeId.Value, start, end.AddDays(1))).ToList();
+    }
+
+    private async Task LoadPendingChangeRequests()
+    {
+        if (currentEmployeeId.HasValue)
+            pendingChangeRequests = (await ShiftService.GetPendingChangeRequestsForEmployeeAsync(currentEmployeeId.Value)).ToList();
+    }
+
+    private (DateTime Start, DateTime End) GetMonthRange()
+    {
+        var parts = selectedMonth.Split('-');
+        var year = int.Parse(parts[0]);
+        var month = int.Parse(parts[1]);
+        var start = new DateTime(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        return (start, end);
+    }
+
+    private List<(DateTime Date, List<ShiftDto> Shifts)> GetDaysInMonth()
+    {
+        var (start, end) = GetMonthRange();
+        var result = new List<(DateTime, List<ShiftDto>)>();
+        for (var d = start; d <= end; d = d.AddDays(1))
+        {
+            var dayDate = d.Date;
+            var dayShifts = shifts.Where(s => s.StartDateTime.Date == dayDate).ToList();
+            result.Add((d, dayShifts));
+        }
+        return result;
+    }
+
+    private void SelectShift(ShiftDto shift) => selectedShift = shift;
+
+    private async Task ConfirmShift()
+    {
+        if (selectedShift == null || !currentEmployeeId.HasValue) return;
+        await ShiftService.ConfirmShiftAsync(selectedShift.Id, currentEmployeeId.Value);
+        selectedShift = null;
+        await LoadShifts();
+    }
+
+    private async Task OnMonthChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string value)
+        {
+            selectedMonth = value;
+            await LoadShifts();
+        }
+    }
+
+    private async Task OpenChangeRequestForm()
+    {
+        if (selectedShift == null || !currentEmployeeId.HasValue) return;
+        eligibleColleagues = (await ShiftService.GetEligibleColleaguesForSwapAsync(selectedShift.Id, currentEmployeeId.Value)).ToList();
+        selectedColleagueIdStr = eligibleColleagues.FirstOrDefault()?.EmployeeId.ToString() ?? "";
+        showChangeRequestForm = true;
+    }
+
+    private async Task RequestChange()
+    {
+        if (selectedShift == null || !currentEmployeeId.HasValue || !Guid.TryParse(selectedColleagueIdStr, out var targetId)) return;
+        await ShiftService.RequestChangeAsync(selectedShift.Id, currentEmployeeId.Value, targetId, changeComment);
+        selectedShift = null;
+        changeComment = "";
+        selectedColleagueIdStr = "";
+        showChangeRequestForm = false;
+        await LoadShifts();
+    }
+
+    private async Task ApproveChangeRequest(Guid shiftId)
+    {
+        if (!currentEmployeeId.HasValue) return;
+        await ShiftService.ApproveChangeRequestAsync(shiftId, currentEmployeeId.Value);
+        await LoadShifts();
+        await LoadPendingChangeRequests();
+    }
+
+    private async Task RejectChangeRequest(Guid shiftId)
+    {
+        if (!currentEmployeeId.HasValue) return;
+        await ShiftService.RejectChangeRequestAsync(shiftId, currentEmployeeId.Value);
+        await LoadShifts();
+        await LoadPendingChangeRequests();
+    }
+
+    private static string GetStatusColor(ShiftStatus status) => status switch
+    {
+        ShiftStatus.Confirmed => "success",
+        ShiftStatus.PendingConfirmation => "warning",
+        ShiftStatus.ChangeRequested => "info",
+        _ => "secondary"
+    };
+
+    private async Task<Guid?> GetCurrentEmployeeId()
+    {
+        var user = HttpContextAccessor.HttpContext?.User;
+        if (user?.Identity?.IsAuthenticated != true) return null;
+        var appUser = await UserManager.GetUserAsync(user);
+        if (appUser?.EmployeeId != null) return appUser.EmployeeId;
+        var email = user.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value;
+        if (string.IsNullOrEmpty(email)) return null;
+        var employee = await EmployeeRepository.GetByEmailAsync(email, default);
+        return employee?.Id;
+    }
+}

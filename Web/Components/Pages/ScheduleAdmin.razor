@@ -1,0 +1,357 @@
+@page "/schedule"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@using ShiftManagement.Domain.Entities
+@inject IEmployeeRepository EmployeeRepo
+@inject IShiftService ShiftService
+@inject IHolidayService HolidayService
+@inject NavigationManager Nav
+
+<PageTitle>Asignación de turnos</PageTitle>
+
+<h1>Calendario de turnos</h1>
+<p class="text-muted small">Exporta el CSV desde <a href="schedule-view">Calendario general</a>. Aquí puedes cargar un CSV para restaurar turnos del período seleccionado (sobrescribe turnos Tech Support en ese rango).</p>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-auto">
+                <label class="form-label">Vista</label>
+                <select class="form-select" value="@viewMode" @onchange="OnViewChanged">
+                    <option value="month">Por mes</option>
+                    <option value="week">Por semana</option>
+                    <option value="day">Por día</option>
+                </select>
+            </div>
+            <div class="col-auto">
+                <label class="form-label">@(viewMode == "month" ? "Mes" : viewMode == "week" ? "Semana" : "Día")</label>
+                @if (viewMode == "month")
+                {
+                    <input type="month" class="form-control" style="min-width: 160px;"
+                           value="@selectedDate.ToString("yyyy-MM")" @onchange="OnMonthChanged" />
+                }
+                else
+                {
+                    <input type="date" class="form-control" style="min-width: 160px;"
+                           value="@selectedDate.ToString("yyyy-MM-dd")" @onchange="OnDateChanged" />
+                }
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-outline-secondary" @onclick="ImportHolidays">Importar festivos Colombia</button>
+            </div>
+            <div class="col-auto border-start ps-3">
+                <label class="form-label d-block small fw-bold">Importar turnos (CSV)</label>
+                <form method="post" action="@($"{GetBaseUrl()}api/ScheduleCsv/import")" enctype="multipart/form-data" target="_self">
+                    <input type="hidden" name="viewMode" value="@viewMode" />
+                    <input type="hidden" name="dateOrMonth" value="@(viewMode == "month" ? selectedDate.ToString("yyyy-MM") : selectedDate.ToString("yyyy-MM-dd"))" />
+                    <input type="file" name="file" accept=".csv" class="form-control form-control-sm d-inline-block" style="width: auto;" required />
+                    <button type="submit" class="btn btn-primary btn-sm ms-1">Cargar CSV (restaurar turnos)</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="mb-2">
+    <small class="text-muted">
+        <span class="badge badge-ts3 me-1">Tech Support 3</span>
+        <span class="badge badge-ts2 me-1">Tech Support 2</span>
+        <span class="badge badge-ts1 me-1">Tech Support 1</span>
+        <span class="badge badge-intern me-1">Tech Support Intern</span>
+    </small>
+</div>
+
+<div class="table-responsive">
+    <table class="table table-bordered schedule-grid">
+        <thead>
+            <tr class="table-secondary">
+                <th class="schedule-especialista-header">Especialista</th>
+                @foreach (var d in displayDays)
+                {
+                    <th class="schedule-day-header text-center @(IsHoliday(d) ? "bg-danger bg-opacity-25" : "")">
+                        <div class="fw-bold">@d.Day</div>
+                        <div class="small">@GetDayNameFull(d)</div>
+                        @if (IsHoliday(d))
+                        {
+                            <span class="badge bg-danger mt-1">Festivo</span>
+                        }
+                    </th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var emp in employeesOrdered)
+            {
+                <tr class="@GetRowClass(emp.CargoNombre)">
+                    <td class="schedule-especialista align-middle">
+                        <span class="badge @GetRoleBadgeClass(emp.CargoNombre) me-1">@emp.CargoNombre</span>
+                        @(string.IsNullOrWhiteSpace(emp.NombreCompleto) ? emp.Email : emp.NombreCompleto)
+                    </td>
+                    @foreach (var d in displayDays)
+                    {
+                        var day = d;
+                        <td class="schedule-cell p-1 @(IsHoliday(day) ? "bg-danger bg-opacity-10" : "")">
+                            @{
+                                var shift = GetShift(emp.Id, day);
+                                var options = GetShiftOptions(emp.CargoNombre, day);
+                            }
+                            <select class="form-select form-select-sm schedule-select" 
+                                    value="@(shift != null ? FormatTime(shift.StartDateTime) : "")"
+                                    @onchange="e => OnShiftChanged(emp.Id, day, e.Value?.ToString()?.Trim())"
+                                    disabled="@(!options.Any())">
+                                <option value="">--</option>
+                                @foreach (var opt in options)
+                                {
+                                    <option value="@opt">@FormatTimeDisplay(opt)</option>
+                                }
+                            </select>
+                        </td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@if (!employeesOrdered.Any())
+{
+    <div class="alert alert-warning mt-3">
+        No hay especialistas con cargo Tech Support. <a href="employees">Agregue empleados</a> y asígneles un cargo (Tech Support 1, 2, 3 o Tech Support Intern).
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(ImportCsvOk))
+{
+    <div class="alert alert-success mt-2">Turnos restaurados correctamente (@ImportCsvOk celdas aplicadas).</div>
+}
+@if (!string.IsNullOrEmpty(ImportCsvErr))
+{
+    <div class="alert alert-danger mt-2">@ImportCsvErr</div>
+}
+@if (!string.IsNullOrEmpty(message))
+{
+    <div class="alert alert-info mt-2">@message</div>
+}
+
+@code {
+    private string viewMode = "week";
+    private DateTime selectedDate = DateTime.Today;
+    private List<EmployeeDto> employees = new();
+    private List<ShiftDto> shifts = new();
+    private List<HolidayDto> holidays = new();
+    private List<DateTime> displayDays = new();
+    private string message = "";
+    [SupplyParameterFromQuery(Name = "import_csv_ok")]
+    public string? ImportCsvOk { get; set; }
+    [SupplyParameterFromQuery(Name = "import_csv_err")]
+    public string? ImportCsvErr { get; set; }
+
+    private string GetBaseUrl() => Nav.BaseUri.TrimEnd('/') + "/";
+
+    private List<EmployeeDto> employeesOrdered => employees
+        .OrderBy(e => Array.IndexOf(new[] { "Tech Support 3", "Tech Support 2", "Tech Support 1", "Tech Support Intern" }, e.CargoNombre))
+        .ThenBy(e => e.NombreCompleto)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task OnViewChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string v) { viewMode = v; await LoadData(); }
+    }
+
+    private async Task OnDateChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string s && DateTime.TryParse(s, out var d)) { selectedDate = d; await LoadData(); }
+    }
+
+    private async Task OnMonthChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string s && s.Length >= 7)
+        {
+            var parts = s.Split('-');
+            if (parts.Length == 2 && int.TryParse(parts[0], out var y) && int.TryParse(parts[1], out var m))
+            {
+                selectedDate = new DateTime(y, m, 1);
+                await LoadData();
+            }
+        }
+    }
+
+    private async Task LoadData()
+    {
+        var (start, end) = GetRange();
+        displayDays = Enumerable.Range(0, (int)(end - start).TotalDays + 1)
+            .Select(i => start.AddDays(i)).ToList();
+
+        var empList = await EmployeeRepo.GetActiveEmployeesAsync(default);
+        employees = empList
+            .Where(e => (e.Cargo?.Nombre ?? "").Contains("Tech Support"))
+            .Select(e => new EmployeeDto(e.Id, e.Documento, e.NombreCompleto, e.Email, e.CargoId, e.Cargo?.Nombre ?? "", e.Area ?? "", e.Proyecto ?? "", e.Lider ?? "", e.Activo, e.ProfileCompleted))
+            .ToList();
+        shifts = (await ShiftService.GetByDateRangeAsync(start, end.AddDays(1), null)).ToList();
+        holidays = (await HolidayService.GetAllAsync()).ToList();
+    }
+
+    private (DateTime Start, DateTime End) GetRange()
+    {
+        var d = selectedDate;
+        if (viewMode == "day") return (d, d);
+        if (viewMode == "month")
+        {
+            var start = new DateTime(d.Year, d.Month, 1);
+            var end = start.AddMonths(1).AddDays(-1);
+            return (start, end);
+        }
+        var startOfWeek = d.AddDays(-(int)d.DayOfWeek + (int)DayOfWeek.Monday);
+        if (d.DayOfWeek == DayOfWeek.Sunday) startOfWeek = startOfWeek.AddDays(-7);
+        return (startOfWeek, startOfWeek.AddDays(6));
+    }
+
+    private string GetDayNameFull(DateTime d) => d.DayOfWeek switch
+    {
+        DayOfWeek.Monday => "Lunes",
+        DayOfWeek.Tuesday => "Martes",
+        DayOfWeek.Wednesday => "Miércoles",
+        DayOfWeek.Thursday => "Jueves",
+        DayOfWeek.Friday => "Viernes",
+        DayOfWeek.Saturday => "Sábado",
+        DayOfWeek.Sunday => "Domingo",
+        _ => ""
+    };
+
+    private string GetDayName(DateTime d) => d.DayOfWeek switch
+    {
+        DayOfWeek.Monday => "Lun",
+        DayOfWeek.Tuesday => "Mar",
+        DayOfWeek.Wednesday => "Mié",
+        DayOfWeek.Thursday => "Jue",
+        DayOfWeek.Friday => "Vie",
+        DayOfWeek.Saturday => "Sáb",
+        DayOfWeek.Sunday => "Dom",
+        _ => ""
+    };
+
+    private bool IsHoliday(DateTime d) => holidays.Any(h => h.Date.Date == d.Date);
+
+    private string GetRowClass(string cargo) => cargo switch
+    {
+        "Tech Support 3" => "schedule-row-ts3",
+        "Tech Support 2" => "schedule-row-ts2",
+        "Tech Support 1" => "schedule-row-ts1",
+        "Tech Support Intern" => "schedule-row-intern",
+        _ => ""
+    };
+
+    private string GetRoleBadgeClass(string cargo) => cargo switch
+    {
+        "Tech Support 3" => "badge-ts3",
+        "Tech Support 2" => "badge-ts2",
+        "Tech Support 1" => "badge-ts1",
+        "Tech Support Intern" => "badge-intern",
+        _ => "bg-secondary"
+    };
+
+    private string FormatTimeDisplay(string time) => time switch
+    {
+        "8:00" => "8:00 a.m.",
+        "9:00" => "9:00 a.m.",
+        "10:00" => "10:00 a.m.",
+        "11:00" => "11:00 a.m.",
+        "12:00" => "12:00 p.m.",
+        "14:00" => "2:00 p.m.",
+        _ => time
+    };
+
+    private ShiftDto? GetShift(Guid empId, DateTime day) =>
+        shifts.FirstOrDefault(s => s.EmployeeId == empId && s.StartDateTime.Date == day.Date);
+
+    private List<string> GetShiftOptions(string cargo, DateTime day)
+    {
+        var isHoliday = IsHoliday(day);
+        var isSunday = day.DayOfWeek == DayOfWeek.Sunday;
+        var isSaturday = day.DayOfWeek == DayOfWeek.Saturday;
+
+        if (cargo == "Tech Support Intern")
+        {
+            if (isSunday || isHoliday) return new List<string>();
+            return new List<string> { "8:00", "9:00" };
+        }
+
+        var options = new List<string> { "8:00", "9:00", "10:00", "11:00", "12:00", "14:00" };
+        return options;
+    }
+
+    private string FormatTime(DateTime dt) => dt.ToString("H:mm");
+
+    private async Task OnShiftChanged(Guid empId, DateTime day, string? value)
+    {
+        var emp = employees.FirstOrDefault(e => e.Id == empId);
+        var cargoNombre = emp?.CargoNombre ?? "";
+
+        await ApplyShiftForDay(empId, day, value);
+
+        // Si selecciona el lunes con un valor, rellenar martes a viernes con el mismo turno
+        if (day.DayOfWeek == DayOfWeek.Monday && !string.IsNullOrWhiteSpace(value))
+        {
+            var monday = day.Date;
+            for (var i = 1; i <= 4; i++)
+            {
+                var targetDay = monday.AddDays(i);
+                if (GetShiftOptions(cargoNombre, targetDay).Any())
+                    await ApplyShiftForDay(empId, targetDay, value);
+            }
+        }
+
+        message = "Turno actualizado.";
+        StateHasChanged();
+    }
+
+    private async Task ApplyShiftForDay(Guid empId, DateTime day, string? value)
+    {
+        var existing = GetShift(empId, day);
+        var dayEnd = day.Date.AddHours(22);
+
+        if (string.IsNullOrEmpty(value))
+        {
+            if (existing != null)
+            {
+                await ShiftService.DeleteAsync(existing.Id);
+                shifts.Remove(existing);
+            }
+        }
+        else
+        {
+            var parts = value.Split(':');
+            var start = day.Date.AddHours(int.Parse(parts[0])).AddMinutes(int.Parse(parts[1]));
+            var end = start.AddHours(8);
+            if (end > dayEnd) end = dayEnd;
+
+            if (existing != null)
+            {
+                await ShiftService.UpdateAsync(existing.Id, new UpdateShiftDto(start, end));
+                var idx = shifts.IndexOf(existing);
+                shifts[idx] = existing with { StartDateTime = start, EndDateTime = end };
+            }
+            else
+            {
+                var created = await ShiftService.CreateAsync(new CreateShiftDto(empId, start, end, ShiftSource.Manual));
+                shifts.Add(created);
+            }
+        }
+    }
+
+    private async Task ImportHolidays()
+    {
+        var year = DateTime.Today.Year;
+        var count = await HolidayService.ImportColombianHolidaysAsync(year);
+        count += await HolidayService.ImportColombianHolidaysAsync(year + 1);
+        message = $"Se importaron {count} festivos de Colombia.";
+        await LoadData();
+    }
+}

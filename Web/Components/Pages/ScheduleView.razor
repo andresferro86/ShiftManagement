@@ -1,0 +1,130 @@
+@page "/schedule-view"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@inject IEmployeeRepository EmployeeRepo
+@inject IShiftService ShiftService
+@inject IHolidayService HolidayService
+@inject NavigationManager Nav
+
+<PageTitle>Calendario general</PageTitle>
+
+<h1>Calendario de turnos</h1>
+<p class="text-muted small">Descarga el horario del mes en CSV (mismo formato que la versión Python).</p>
+
+<div class="card mb-3">
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-auto">
+                <label class="form-label">Mes</label>
+                <input type="month" class="form-control" style="min-width: 160px;"
+                       value="@selectedMonth" @onchange="OnMonthChanged" />
+            </div>
+            <div class="col-auto">
+                <a class="btn btn-success btn-sm" href="@($"{GetBaseUrl()}api/ScheduleCsv/export?month={selectedMonth}")" download target="_blank" rel="noopener">Exportar horario (CSV)</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="table-responsive">
+    <table class="table table-bordered table-sm">
+        <thead>
+            <tr class="table-secondary">
+                <th>Especialista</th>
+                @foreach (var d in displayDays)
+                {
+                    <th class="text-center @(IsHoliday(d) ? "bg-danger bg-opacity-25" : "")">
+                        <div class="fw-bold">@d.Day</div>
+                        <div class="small">@GetDayName(d)</div>
+                    </th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var emp in employeesOrdered)
+            {
+                <tr class="@GetRowClass(emp.CargoNombre)">
+                    <td class="fw-semibold">@(string.IsNullOrWhiteSpace(emp.NombreCompleto) ? emp.Email : emp.NombreCompleto)</td>
+                    @foreach (var d in displayDays)
+                    {
+                        var shift = GetShift(emp.Id, d);
+                        <td class="schedule-cell @(IsHoliday(d) ? "bg-danger bg-opacity-10" : "")">
+                            @if (shift != null)
+                            {
+                                <small>@shift.StartDateTime.ToString("HH:mm") - @shift.EndDateTime.ToString("HH:mm")</small>
+                            }
+                            else
+                            {
+                                <span class="text-muted">--</span>
+                            }
+                        </td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private string selectedMonth = DateTime.Today.ToString("yyyy-MM");
+    private List<EmployeeDto> employees = new();
+    private List<ShiftDto> shifts = new();
+    private List<HolidayDto> holidays = new();
+    private List<DateTime> displayDays = new();
+
+    private List<EmployeeDto> employeesOrdered => employees
+        .OrderBy(e => Array.IndexOf(new[] { "Tech Support 3", "Tech Support 2", "Tech Support 1", "Tech Support Intern" }, e.CargoNombre))
+        .ThenBy(e => e.NombreCompleto)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+    }
+
+    private async Task OnMonthChanged(ChangeEventArgs e)
+    {
+        if (e.Value is string s) { selectedMonth = s; await LoadData(); }
+    }
+
+    private async Task LoadData()
+    {
+        var parts = selectedMonth.Split('-');
+        var year = int.Parse(parts[0]);
+        var month = int.Parse(parts[1]);
+        var start = new DateTime(year, month, 1);
+        var end = start.AddMonths(1).AddDays(-1);
+        displayDays = Enumerable.Range(0, (int)(end - start).TotalDays + 1).Select(i => start.AddDays(i)).ToList();
+
+        var empList = await EmployeeRepo.GetActiveEmployeesAsync(default);
+        employees = empList
+            .Where(e => (e.Cargo?.Nombre ?? "").Contains("Tech Support"))
+            .Select(e => new EmployeeDto(e.Id, e.Documento, e.NombreCompleto, e.Email, e.CargoId, e.Cargo?.Nombre ?? "", e.Area ?? "", e.Proyecto ?? "", e.Lider ?? "", e.Activo, e.ProfileCompleted))
+            .ToList();
+        shifts = (await ShiftService.GetByDateRangeAsync(start, end.AddDays(1), null)).ToList();
+        holidays = (await HolidayService.GetAllAsync()).ToList();
+    }
+
+    private string GetDayName(DateTime d) => d.DayOfWeek switch
+    {
+        DayOfWeek.Monday => "Lun", DayOfWeek.Tuesday => "Mar", DayOfWeek.Wednesday => "Mié",
+        DayOfWeek.Thursday => "Jue", DayOfWeek.Friday => "Vie", DayOfWeek.Saturday => "Sáb",
+        DayOfWeek.Sunday => "Dom", _ => ""
+    };
+
+    private bool IsHoliday(DateTime d) => holidays.Any(h => h.Date.Date == d.Date);
+    private string GetRowClass(string cargo) => cargo switch
+    {
+        "Tech Support 3" => "table-ts3",
+        "Tech Support 2" => "table-ts2",
+        "Tech Support 1" => "table-ts1",
+        "Tech Support Intern" => "table-intern",
+        _ => ""
+    };
+    private ShiftDto? GetShift(Guid empId, DateTime day) =>
+        shifts.FirstOrDefault(s => s.EmployeeId == empId && s.StartDateTime.Date == day.Date);
+
+    private string GetBaseUrl() => Nav.BaseUri.TrimEnd('/') + "/";
+}

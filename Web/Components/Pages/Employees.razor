@@ -1,0 +1,406 @@
+@page "/employees"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@using ShiftManagement.Infrastructure.Data
+
+<PageTitle>Empleados</PageTitle>
+
+<h1>Empleados</h1>
+
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Lista de empleados</h5>
+        <button class="btn btn-primary" @onclick="OpenCreate">Nuevo empleado</button>
+    </div>
+    <div class="card-body">
+        @if (employees == null)
+        {
+            <p>Cargando...</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th><span role="button" @onclick='() => SortBy("Documento")' class="text-decoration-none text-dark" style="cursor:pointer">Documento @SortIcon("Documento")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Nombre")' class="text-decoration-none text-dark" style="cursor:pointer">Nombre @SortIcon("Nombre")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Email")' class="text-decoration-none text-dark" style="cursor:pointer">Email @SortIcon("Email")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Cargo")' class="text-decoration-none text-dark" style="cursor:pointer">Cargo @SortIcon("Cargo")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Lider")' class="text-decoration-none text-dark" style="cursor:pointer">Líder @SortIcon("Lider")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Activo")' class="text-decoration-none text-dark" style="cursor:pointer">Activo @SortIcon("Activo")</span></th>
+                        <th><span role="button" @onclick='() => SortBy("Cuenta")' class="text-decoration-none text-dark" style="cursor:pointer">Cuenta @SortIcon("Cuenta")</span></th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var e in SortedEmployees)
+                    {
+                        <tr class="@(e.Activo ? "" : "table-secondary")">
+                            <td>@e.Documento</td>
+                            <td>@e.NombreCompleto</td>
+                            <td>@e.Email</td>
+                            <td><span class="badge @GetCargoBadgeClass(e.CargoNombre)">@e.CargoNombre</span></td>
+                            <td>@e.Lider</td>
+                            <td>@(e.Activo ? "Sí" : "No")</td>
+                            <td>
+                                @if (HasUserAccount(e.Id))
+                                {
+                                    <span class="text-success">Sí</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">No</span>
+                                }
+                            </td>
+                            <td>
+                                <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEdit(e)">Editar</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => ConfirmDelete(e)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (!employees.Any())
+            {
+                <p class="text-muted">No hay empleados. Agregue el primero con el botón "Nuevo empleado".</p>
+            }
+        }
+    </div>
+</div>
+
+@if (showModal)
+{
+    <div class="modal show d-block" tabindex="-1" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(editingId == null ? "Nuevo empleado" : "Editar empleado")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    @if (editingId == null)
+                    {
+                        <div class="alert alert-info mb-3">
+                            Puede crear con solo <strong>cargo y correo</strong>. El empleado completará el resto si aplica. El líder es siempre andres.ferro@wearemo.com.
+                        </div>
+                    }
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label">Cargo <span class="text-danger">*</span></label>
+                            <select class="form-select" @bind="formCargoIdStr">
+                                <option value="">-- Seleccionar --</option>
+                                @foreach (var c in cargos)
+                                {
+                                    <option value="@c.Id.ToString()">@c.Nombre</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Correo (email) <span class="text-danger">*</span></label>
+                            <input type="email" class="form-control" @bind="formEmail" />
+                        </div>
+                        @if (editingId == null)
+                        {
+                            <div class="alert alert-info mb-3">
+                                Los empleados se crean sin cuenta de acceso. Un administrador puede vincular una cuenta desde la sección Usuarios.
+                            </div>
+                        }
+                        <div class="col-12"><hr /></div>
+                        <div class="col-12"><small class="text-muted">Opcional (el empleado puede completar en su primer inicio de sesión)</small></div>
+                        <div class="col-md-6">
+                            <label class="form-label">Documento</label>
+                            <input type="text" class="form-control" @bind="formDocumento" placeholder="Cédula o documento" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Nombre completo</label>
+                            <input type="text" class="form-control" @bind="formNombre" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Área</label>
+                            <input type="text" class="form-control" @bind="formArea" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Proyecto</label>
+                            <input type="text" class="form-control" @bind="formProyecto" />
+                        </div>
+                        @if (editingId != null)
+                        {
+                            <div class="col-md-6">
+                                <label class="form-label">Líder</label>
+                                <input type="text" class="form-control" @bind="formLider" />
+                            </div>
+                        }
+                        <div class="col-md-6">
+                            <label class="form-label">Activo</label>
+                            <div class="form-check mt-2">
+                                <input type="checkbox" class="form-check-input" @bind="formActivo" />
+                                <label class="form-check-label">Empleado activo</label>
+                            </div>
+                        </div>
+                        @if (editingId.HasValue && HasUserAccount(editingId.Value))
+                        {
+                            <div class="col-12"><hr /></div>
+                            <div class="col-12"><strong>Cambiar contraseña</strong></div>
+                            <div class="col-md-6">
+                                <label class="form-label">Nueva contraseña</label>
+                                <input type="password" class="form-control" @bind="formNewPassword" placeholder="Dejar vacío para no cambiar" />
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input type="checkbox" class="form-check-input" @bind="formRequirePasswordChange" />
+                                    <label class="form-check-label">Exigir cambio de contraseña en el próximo inicio de sesión</label>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert alert-danger mt-3">@errorMsg</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseModal">Cancelar</button>
+                    <button type="button" class="btn btn-primary" @onclick="Save">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showDeleteConfirm)
+{
+    <div class="modal show d-block" tabindex="-1" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Confirmar eliminación</h5>
+                    <button type="button" class="btn-close" @onclick="() => showDeleteConfirm = false"></button>
+                </div>
+                <div class="modal-body">
+                    ¿Eliminar empleado <strong>@deleteEmployee?.NombreCompleto</strong>?
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => showDeleteConfirm = false">Cancelar</button>
+                    <button type="button" class="btn btn-danger" @onclick="Delete">Eliminar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Inject] private IEmployeeService EmployeeService { get; set; } = null!;
+    [Inject] private IRoleService RoleService { get; set; } = null!;
+    [Inject] private UserManager<ApplicationUser> UserManager { get; set; } = null!;
+
+    private List<EmployeeDto>? employees;
+    private Dictionary<Guid, bool> employeeHasUser = new();
+    private string sortBy = "Nombre";
+    private bool sortAscending = true;
+    private List<RoleDto> cargos = new();
+    private bool showModal;
+    private bool showDeleteConfirm;
+    private Guid? editingId;
+    private string formDocumento = "";
+    private string formNombre = "";
+    private string formEmail = "";
+    private string formCargoIdStr = "";
+    private string formArea = "";
+    private string formProyecto = "";
+    private string formLider = "";
+    private bool formActivo = true;
+    private string formNewPassword = "";
+    private bool formRequirePasswordChange;
+    private string? errorMsg;
+    private EmployeeDto? deleteEmployee;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        employees = (await EmployeeService.GetAllAsync()).ToList();
+        cargos = (await RoleService.GetAllAsync()).ToList();
+        employeeHasUser = new Dictionary<Guid, bool>();
+        foreach (var u in UserManager.Users.Where(x => x.EmployeeId != null))
+        {
+            if (u.EmployeeId.HasValue)
+                employeeHasUser[u.EmployeeId.Value] = true;
+        }
+    }
+
+    private bool HasUserAccount(Guid employeeId) => employeeHasUser.GetValueOrDefault(employeeId);
+
+    private IEnumerable<EmployeeDto> SortedEmployees => employees == null ? [] : GetSortedEmployees();
+
+    private void SortBy(string column)
+    {
+        if (sortBy == column)
+            sortAscending = !sortAscending;
+        else
+        {
+            sortBy = column;
+            sortAscending = true;
+        }
+    }
+
+    private string SortIcon(string column) => sortBy != column ? "" : (sortAscending ? "▲" : "▼");
+
+    private IEnumerable<EmployeeDto> GetSortedEmployees()
+    {
+        if (employees == null) return [];
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        return sortBy switch
+        {
+            "Documento" => sortAscending ? employees.OrderBy(e => e.Documento ?? "", comparer) : employees.OrderByDescending(e => e.Documento ?? "", comparer),
+            "Nombre" => sortAscending ? employees.OrderBy(e => e.NombreCompleto ?? "", comparer) : employees.OrderByDescending(e => e.NombreCompleto ?? "", comparer),
+            "Email" => sortAscending ? employees.OrderBy(e => e.Email ?? "", comparer) : employees.OrderByDescending(e => e.Email ?? "", comparer),
+            "Cargo" => sortAscending ? employees.OrderBy(e => e.CargoNombre ?? "", comparer) : employees.OrderByDescending(e => e.CargoNombre ?? "", comparer),
+            "Lider" => sortAscending ? employees.OrderBy(e => e.Lider ?? "", comparer) : employees.OrderByDescending(e => e.Lider ?? "", comparer),
+            "Activo" => sortAscending ? employees.OrderBy(e => e.Activo) : employees.OrderByDescending(e => e.Activo),
+            "Cuenta" => sortAscending ? employees.OrderBy(e => HasUserAccount(e.Id)) : employees.OrderByDescending(e => HasUserAccount(e.Id)),
+            _ => employees
+        };
+    }
+
+    private const string DefaultLider = "andres.ferro@wearemo.com";
+
+    private void OpenCreate()
+    {
+        editingId = null;
+        formDocumento = "";
+        formNombre = "";
+        formEmail = "";
+        formCargoIdStr = "";
+        formArea = "";
+        formProyecto = "";
+        formLider = DefaultLider;
+        formActivo = true;
+        formRequirePasswordChange = false;
+        errorMsg = null;
+        showModal = true;
+    }
+
+    private async Task OpenEdit(EmployeeDto e)
+    {
+        editingId = e.Id;
+        formDocumento = e.Documento;
+        formNombre = e.NombreCompleto;
+        formEmail = e.Email;
+        formCargoIdStr = e.CargoId.ToString();
+        formArea = e.Area ?? "";
+        formProyecto = e.Proyecto ?? "";
+        formLider = e.Lider ?? "";
+        formActivo = e.Activo;
+        formNewPassword = "";
+        formRequirePasswordChange = false;
+        var linkedUser = await UserManager.Users.FirstOrDefaultAsync(u => u.EmployeeId == e.Id);
+        if (linkedUser != null)
+            formRequirePasswordChange = linkedUser.RequirePasswordChangeOnNextLogin;
+        errorMsg = null;
+        showModal = true;
+    }
+
+    private void CloseModal() => showModal = false;
+
+    private void ConfirmDelete(EmployeeDto e)
+    {
+        deleteEmployee = e;
+        showDeleteConfirm = true;
+    }
+
+    private static string MapCargoToRole(string cargoNombre) => cargoNombre switch
+    {
+        "Tech Support 3" => "Tech Support 3",
+        "Tech Support 2" => "Tech Support 2",
+        "Tech Support 1" => "Tech Support 1",
+        "Tech Support Intern" => "Tech Support Intern",
+        _ => "Empleado"
+    };
+
+    private string GetCargoBadgeClass(string cargo) => cargo switch
+    {
+        "Tech Support 3" => "badge-ts3",
+        "Tech Support 2" => "badge-ts2",
+        "Tech Support 1" => "badge-ts1",
+        "Tech Support Intern" => "badge-intern",
+        _ => "bg-secondary"
+    };
+
+    private async Task Save()
+    {
+        errorMsg = null;
+        if (string.IsNullOrWhiteSpace(formEmail)) { errorMsg = "El correo es requerido."; return; }
+        if (string.IsNullOrEmpty(formCargoIdStr) || !Guid.TryParse(formCargoIdStr, out var cargoId)) { errorMsg = "Debe seleccionar un cargo."; return; }
+
+        var cargoNombre = cargos.FirstOrDefault(c => c.Id == cargoId)?.Nombre ?? "Empleado";
+
+        try
+        {
+            if (editingId == null)
+            {
+                var emp = await EmployeeService.CreateAsync(new CreateEmployeeDto(
+                    formDocumento.Trim(), formNombre.Trim(), formEmail.Trim(), cargoId,
+                    formArea.Trim(), formProyecto.Trim(), DefaultLider, formActivo));
+
+            }
+            else
+            {
+                await EmployeeService.UpdateAsync(editingId.Value, new UpdateEmployeeDto(
+                    formDocumento.Trim(), formNombre.Trim(), formEmail.Trim(), cargoId,
+                    formArea.Trim(), formProyecto.Trim(), formLider.Trim(), formActivo));
+
+                var linkedUser = await UserManager.Users.FirstOrDefaultAsync(u => u.EmployeeId == editingId.Value);
+                if (linkedUser != null)
+                {
+                    linkedUser.Email = formEmail.Trim();
+                    linkedUser.UserName = formEmail.Trim();
+                    linkedUser.Nombre = formNombre.Trim();
+                    linkedUser.RequirePasswordChangeOnNextLogin = formRequirePasswordChange;
+                    // Actualizar primero los datos del usuario (evita error de concurrencia con ResetPasswordAsync)
+                    await UserManager.UpdateAsync(linkedUser);
+                    if (!string.IsNullOrWhiteSpace(formNewPassword))
+                    {
+                        var token = await UserManager.GeneratePasswordResetTokenAsync(linkedUser);
+                        await UserManager.ResetPasswordAsync(linkedUser, token, formNewPassword);
+                    }
+                    var newRole = MapCargoToRole(cargoNombre);
+                    var currentRoles = await UserManager.GetRolesAsync(linkedUser);
+                    await UserManager.RemoveFromRolesAsync(linkedUser, currentRoles);
+                    await UserManager.AddToRoleAsync(linkedUser, newRole);
+                }
+            }
+            CloseModal();
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+    }
+
+    private async Task Delete()
+    {
+        if (deleteEmployee == null) return;
+        try
+        {
+            var linkedUser = await UserManager.Users.FirstOrDefaultAsync(u => u.EmployeeId == deleteEmployee.Id);
+            if (linkedUser != null)
+                await UserManager.DeleteAsync(linkedUser);
+            await EmployeeService.DeleteAsync(deleteEmployee.Id);
+            showDeleteConfirm = false;
+            deleteEmployee = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+    }
+}

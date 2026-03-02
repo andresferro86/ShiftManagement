@@ -1,0 +1,67 @@
+@page "/"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.Extensions.DependencyInjection
+@using ShiftManagement.Application.DTOs
+@using ShiftManagement.Application.Interfaces
+@inject IServiceScopeFactory ScopeFactory
+<PageTitle>Inicio - Gestión de Turnos</PageTitle>
+
+<div class="text-center py-5">
+    <h1 class="display-4">Bienvenido al Sistema de Gestión de Turnos</h1>
+
+    <div class="card mx-auto mb-4" style="max-width: 500px;">
+        <div class="card-body">
+            <h5 class="card-title">
+                <span class="bi bi-clock"></span> Estado de atención
+            </h5>
+            @if (onDuty != null)
+            {
+                <p class="mb-1">
+                    <small class="text-muted">Hora Colombia: @onDuty.ColombiaTime.ToString("HH:mm")</small>
+                </p>
+                <p class="mb-0 @(onDuty.IsWithinServiceHours && onDuty.OnDutyEmployeeNames.Count > 0 ? "text-success fw-semibold" : "text-secondary")">
+                    @onDuty.Message
+                </p>
+                @if (onDuty.OnDutyEmployeeNames.Count > 0)
+                {
+                    <ul class="list-unstyled mt-2 mb-0 text-start">
+                        @foreach (var emp in onDuty.OnDutyEmployees)
+                        {
+                            <li class="mb-3 p-2 rounded" style="background: #f8f9fa;">
+                                <strong>@emp.Name</strong><br />
+                                <small class="text-muted">Cargo: @emp.Role</small><br />
+                                <small class="text-muted">Turno: @emp.StartTime.ToString("HH:mm") - @emp.EndTime.ToString("HH:mm")</small>
+                            </li>
+                        }
+                    </ul>
+                }
+            }
+            else
+            {
+                <p class="text-muted mb-0">Cargando...</p>
+            }
+        </div>
+    </div>
+
+    <AuthorizeView>
+        <Authorized>
+            <p>Ha iniciado sesión correctamente.</p>
+            <a href="calendar" class="btn btn-primary">Ver mi calendario</a>
+        </Authorized>
+        <NotAuthorized>
+            <a href="Account/Login" class="btn btn-primary">Iniciar sesión</a>
+        </NotAuthorized>
+    </AuthorizeView>
+</div>
+
+@code {
+    private OnDutyDto? onDuty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        using var scope = ScopeFactory.CreateScope();
+        var shiftService = scope.ServiceProvider.GetRequiredService<IShiftService>();
+        onDuty = await shiftService.GetCurrentlyOnDutyAsync();
+    }
+}

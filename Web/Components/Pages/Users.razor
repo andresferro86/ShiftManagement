@@ -1,0 +1,342 @@
+@page "/users"
+@attribute [Authorize(Roles = "Admin")]
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using ShiftManagement.Infrastructure.Data
+@using ShiftManagement.Application.Interfaces
+@using ShiftManagement.Application.DTOs
+@inject UserManager<ApplicationUser> UserManager
+@inject RoleManager<IdentityRole> RoleManager
+@inject IEmployeeService EmployeeService
+
+<PageTitle>Gestión de usuarios</PageTitle>
+
+<h1>Usuarios</h1>
+<p class="text-muted">Los empleados se gestionan en <a href="employees">Empleados</a> (se crea su cuenta al agregarlos). Aquí solo se crean usuarios <strong>Admin</strong>.</p>
+
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Lista de usuarios</h5>
+        <button class="btn btn-primary" @onclick="OpenCreate">Nuevo usuario</button>
+    </div>
+    <div class="card-body">
+        @if (users == null)
+        {
+            <p>Cargando...</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Nombre</th>
+                        <th>Email</th>
+                        <th>Tipo</th>
+                        <th>Roles</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var u in users)
+                    {
+                        <tr>
+                            <td>@u.Nombre</td>
+                            <td>@u.Email</td>
+                            <td>@(u.EmployeeId.HasValue ? "Empleado" : "Admin")</td>
+                            <td>@string.Join(", ", u.Roles)</td>
+                            <td>
+                                <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEdit(u)">Editar</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => ConfirmDelete(u)">Eliminar</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+@if (showModal)
+{
+    <div class="modal show d-block" tabindex="-1" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(editingId == null ? "Nuevo usuario" : "Editar usuario")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    @if (editingUser?.EmployeeId != null)
+                    {
+                        <div class="alert alert-info">Este usuario está vinculado a un empleado. Los datos se editan en <a href="employees">Empleados</a>.</div>
+                    }
+                    <div class="mb-3">
+                        <label class="form-label">Nombre</label>
+                        <input type="text" class="form-control" @bind="formNombre" placeholder="Nombre completo" disabled="@(editingUser?.EmployeeId != null)" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Correo (email)</label>
+                        <input type="email" class="form-control" @bind="formEmail" disabled="@(editingUser?.EmployeeId != null)" />
+                    </div>
+                    @if (editingId == null)
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">Contraseña</label>
+                            <input type="password" class="form-control" @bind="formPassword" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mb-3">
+                            <label class="form-label">Nueva contraseña (dejar vacío para no cambiar)</label>
+                            <input type="password" class="form-control" @bind="formPassword" placeholder="Mín. 6 caracteres" />
+                        </div>
+                        <div class="mb-3">
+                            <div class="form-check">
+                                <input type="checkbox" class="form-check-input" @bind="formRequirePasswordChange" />
+                                <label class="form-check-label">Exigir cambio de contraseña en el próximo inicio de sesión</label>
+                            </div>
+                        </div>
+                        @if (editingUser?.EmployeeId == null)
+                        {
+                            <div class="mb-3">
+                                <label class="form-label">Vincular con empleado</label>
+                                <select class="form-select" @bind="formEmployeeIdStr">
+                                    <option value="">-- No vincular --</option>
+                                    @foreach (var emp in employeesWithoutUser)
+                                    {
+                                        <option value="@emp.Id.ToString()">@emp.NombreCompleto (@emp.Email)</option>
+                                    }
+                                </select>
+                                <small class="text-muted">Empleados que aún no tienen cuenta vinculada</small>
+                            </div>
+                        }
+                    }
+                    <div class="mb-3">
+                        <label class="form-label">Rol</label>
+                        <select class="form-select" @bind="formRole">
+                            <option value="">-- Seleccionar --</option>
+                            @foreach (var r in adminOnlyRoles)
+                            {
+                                <option value="@r">@r</option>
+                            }
+                        </select>
+                    </div>
+                    @if (!string.IsNullOrEmpty(errorMsg))
+                    {
+                        <div class="alert alert-danger">@errorMsg</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseModal">Cancelar</button>
+                    <button type="button" class="btn btn-primary" @onclick="Save">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showDeleteConfirm)
+{
+    <div class="modal show d-block" tabindex="-1" style="background: rgba(0,0,0,0.5)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Confirmar eliminación</h5>
+                    <button type="button" class="btn-close" @onclick="() => showDeleteConfirm = false"></button>
+                </div>
+                <div class="modal-body">
+                    ¿Eliminar usuario <strong>@deleteUser?.Email</strong>?
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => showDeleteConfirm = false">Cancelar</button>
+                    <button type="button" class="btn btn-danger" @onclick="Delete">Eliminar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<UserItem>? users;
+    private List<string> roles = new();
+    private bool showModal;
+    private bool showDeleteConfirm;
+    private string? editingId;
+    private string formNombre = "";
+    private string formEmail = "";
+    private string formPassword = "";
+    private string? formRole;
+    private string formEmployeeIdStr = "";
+    private bool formRequirePasswordChange;
+    private string? errorMsg;
+    private UserItem? deleteUser;
+    private UserItem? editingUser;
+    private List<EmployeeDto> employeesWithoutUser = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        var allUsers = UserManager.Users.ToList();
+        users = new List<UserItem>();
+        foreach (var u in allUsers)
+        {
+            var r = await UserManager.GetRolesAsync(u);
+            users.Add(new UserItem(u.Id, u.Nombre ?? "", u.Email ?? "", u.EmployeeId, r.ToList()));
+        }
+        roles = await RoleManager.Roles.Select(r => r.Name!).ToListAsync();
+        var allEmps = await EmployeeService.GetAllAsync();
+        var empIdsWithUser = (await UserManager.Users.Where(u => u.EmployeeId != null).Select(u => u.EmployeeId!.Value).ToListAsync()).ToHashSet();
+        employeesWithoutUser = allEmps.Where(e => !empIdsWithUser.Contains(e.Id)).ToList();
+    }
+
+    private void OpenCreate()
+    {
+        editingId = null;
+        editingUser = null;
+        formNombre = "";
+        formEmail = "";
+        formPassword = "";
+        formRole = "Admin";
+        formEmployeeIdStr = "";
+        errorMsg = null;
+        showModal = true;
+    }
+
+    private async Task OpenEdit(UserItem u)
+    {
+        editingId = u.Id;
+        editingUser = u;
+        formNombre = u.Nombre ?? "";
+        formEmail = u.Email;
+        formPassword = "";
+        formRole = u.Roles.FirstOrDefault();
+        formEmployeeIdStr = "";
+        formRequirePasswordChange = false;
+        var user = await UserManager.FindByIdAsync(u.Id);
+        if (user != null)
+            formRequirePasswordChange = user.RequirePasswordChangeOnNextLogin;
+        errorMsg = null;
+        showModal = true;
+    }
+
+    private void CloseModal()
+    {
+        showModal = false;
+    }
+
+    private void ConfirmDelete(UserItem u)
+    {
+        deleteUser = u;
+        showDeleteConfirm = true;
+    }
+
+    private async Task Save()
+    {
+        errorMsg = null;
+        if (string.IsNullOrWhiteSpace(formEmail))
+        {
+            errorMsg = "El email es requerido.";
+            return;
+        }
+        if (editingId == null && string.IsNullOrWhiteSpace(formPassword))
+        {
+            errorMsg = "La contraseña es requerida.";
+            return;
+        }
+
+        try
+        {
+            if (editingId == null)
+            {
+                if (formRole != "Admin")
+                {
+                    errorMsg = "Solo se pueden crear usuarios Admin aquí. Los empleados se agregan en Empleados.";
+                    return;
+                }
+                var user = new ApplicationUser
+                {
+                    UserName = formEmail,
+                    Email = formEmail,
+                    Nombre = string.IsNullOrWhiteSpace(formNombre) ? null : formNombre.Trim(),
+                    EmailConfirmed = true
+                };
+                var result = await UserManager.CreateAsync(user, formPassword);
+                if (!result.Succeeded)
+                {
+                    errorMsg = string.Join(" ", result.Errors.Select(e => e.Description));
+                    return;
+                }
+                if (!string.IsNullOrEmpty(formRole))
+                    await UserManager.AddToRoleAsync(user, formRole);
+            }
+            else
+            {
+                var user = await UserManager.FindByIdAsync(editingId);
+                if (user == null) { errorMsg = "Usuario no encontrado."; return; }
+                if (user.EmployeeId == null)
+                {
+                    user.Nombre = string.IsNullOrWhiteSpace(formNombre) ? null : formNombre.Trim();
+                    user.Email = formEmail;
+                    user.UserName = formEmail;
+                    if (Guid.TryParse(formEmployeeIdStr, out var empId))
+                        user.EmployeeId = empId;
+                    else
+                        user.EmployeeId = null;
+                }
+                user.RequirePasswordChangeOnNextLogin = formRequirePasswordChange;
+                // Actualizar primero los datos del usuario (evita error de concurrencia con ResetPasswordAsync)
+                var result = await UserManager.UpdateAsync(user);
+                if (!result.Succeeded)
+                {
+                    errorMsg = string.Join(" ", result.Errors.Select(e => e.Description));
+                    return;
+                }
+                if (!string.IsNullOrWhiteSpace(formPassword))
+                {
+                    var token = await UserManager.GeneratePasswordResetTokenAsync(user);
+                    await UserManager.ResetPasswordAsync(user, token, formPassword);
+                }
+                var currentRoles = await UserManager.GetRolesAsync(user);
+                await UserManager.RemoveFromRolesAsync(user, currentRoles);
+                if (!string.IsNullOrEmpty(formRole))
+                    await UserManager.AddToRoleAsync(user, formRole);
+            }
+            CloseModal();
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+    }
+
+    private async Task Delete()
+    {
+        if (deleteUser == null) return;
+        try
+        {
+            var user = await UserManager.FindByIdAsync(deleteUser.Id);
+            if (user != null)
+            {
+                await UserManager.DeleteAsync(user);
+            }
+            showDeleteConfirm = false;
+            deleteUser = null;
+            await Load();
+        }
+        catch (Exception ex)
+        {
+            errorMsg = ex.Message;
+        }
+    }
+
+    private IEnumerable<string> adminOnlyRoles => roles.Where(r => r == "Admin");
+
+    private record UserItem(string Id, string Nombre, string Email, Guid? EmployeeId, List<string> Roles);
+}
